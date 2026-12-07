@@ -250,23 +250,6 @@ pub fn camera_apps() -> Vec<String> {
     apps
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn time_looks_like_a_clock() {
-        let t = local_time();
-        assert_eq!(t.len(), 5);
-        assert_eq!(&t[2..3], ":");
-    }
-
-    #[test]
-    fn config_dir_is_ours() {
-        assert!(config_dir().ends_with("opal-rs"));
-    }
-}
-
 /// The system, for the first line of the log.
 pub fn system_name() -> String {
     #[cfg(unix)]
@@ -326,5 +309,22 @@ pub fn system_name() -> String {
             if r == 0 { ubr } else { 0 },
             text("DisplayVersion").unwrap_or_default()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_looks_like_a_clock() {
+        let t = local_time();
+        assert_eq!(t.len(), 5);
+        assert_eq!(&t[2..3], ":");
+    }
+
+    #[test]
+    fn config_dir_is_ours() {
+        assert!(config_dir().ends_with("opal-rs"));
     }
 }

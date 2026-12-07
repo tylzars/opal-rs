@@ -1256,7 +1256,7 @@ fn device(app: &mut App, ui: &mut Ui, cmds: &mut Vec<String>) {
         hint(ui, "Removes flicker from mains lighting. Auto uses the time zone.");
         ui.add_space(4.0);
         ui.label(egui::RichText::new("Camera on").color(TEXT));
-        let modes = [(Mode::Auto, "When needed"), (Mode::On, "Always"), (Mode::Off, "Never")];
+        let modes = [(Mode::Auto, "While in use"), (Mode::On, "Always"), (Mode::Off, "Never")];
         if theme::segmented(ui, "mode", mode, &modes) {
             cmds.push(
                 match mode {
@@ -1592,7 +1592,7 @@ fn stickers(v: &mut State, ui: &mut Ui, cmds: &mut Vec<String>, enabled: bool, c
     });
 }
 
-/// Saved looks: click one to use it, right-click to delete it, or save the current settings under a name.
+/// Saved looks: click one to use it, its x to delete it, or save the current settings under a name.
 fn presets(v: &mut State, ui: &mut Ui, cmds: &mut Vec<String>, enabled: bool) {
     group(ui, "Presets");
     ui.add_enabled_ui(enabled, |ui| {
@@ -1602,16 +1602,28 @@ fn presets(v: &mut State, ui: &mut Ui, cmds: &mut Vec<String>, enabled: bool) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     for name in &v.presets {
-                        let resp = ui.button(name.replace('_', " "));
-                        if resp.clicked() {
-                            cmds.push(format!("preset load {name}"));
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button("Delete").clicked() {
+                        let shown = name.replace('_', " ");
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let resp = ui.button(&shown);
+                            if resp.clicked() {
+                                cmds.push(format!("preset load {name}"));
+                            }
+                            let delete = ui
+                                .add(egui::Button::new("x").small())
+                                .on_hover_text(format!("Delete {shown}"));
+                            let mut gone = delete.clicked();
+                            resp.context_menu(|ui| {
+                                if ui.button("Delete").clicked() {
+                                    gone = true;
+                                    ui.close();
+                                }
+                            });
+                            if gone {
                                 cmds.push(format!("preset delete {name}"));
-                                ui.close();
                             }
                         });
+                        ui.add_space(6.0);
                     }
                 });
             }
@@ -1788,7 +1800,7 @@ const HELP: [(&str, &str); 23] = [
     ),
     (
         "Camera on",
-        "When needed runs the camera only while an app uses it. Always keeps it running so apps start faster. \
+        "While in use runs the camera only while an app uses the camera. Always keeps it running so apps start faster. \
          Never keeps it off.",
     ),
     (

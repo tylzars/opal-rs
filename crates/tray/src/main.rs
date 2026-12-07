@@ -50,7 +50,7 @@ impl Tray {
         value(&self.status, "video") == Some("off")
     }
 
-    /// 0 when needed, 1 always on, 2 off.
+    /// 0 while in use, 1 always on, 2 off.
     fn mode(&self) -> usize {
         match value(&self.status, "mode") {
             Some("on") => 1,
@@ -78,7 +78,7 @@ impl Tray {
 
 /// Labels of the three camera modes, in [`Tray::mode`] order, and the commands that set them.
 const MODES: [(&str, &str); 3] = [
-    ("Camera on when needed", "auto"),
+    ("Camera on while in use", "auto"),
     ("Camera always on", "on"),
     ("Camera off", "off"),
 ];
