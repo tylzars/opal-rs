@@ -54,10 +54,11 @@ opal-effects = { path = "../effects" }
 opal-vcam = { path = "../vcam" }
 opal-ipc = { path = "../ipc" }
 opal-xlink = { path = "../xlink" }
+nusb = "0.2.7"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"
 opal-v4l2 = { path = "../v4l2" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation"] }

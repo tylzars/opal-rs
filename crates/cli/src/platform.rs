@@ -44,30 +44,36 @@ pub fn write_file(path: &std::path::Path, data: impl AsRef<[u8]>) -> std::io::Re
 
 /// Local wall-clock time as HH:MM.
 pub fn local_time() -> String {
-    let (h, m, _) = clock();
+    let (h, m, _, _) = clock();
     format!("{h:02}:{m:02}")
 }
 
-/// Local wall-clock time as HH:MM:SS, for the log.
+/// Local wall-clock time as HH:MM:SS.mmm, for the log.
 pub fn log_time() -> String {
-    let (h, m, s) = clock();
-    format!("{h:02}:{m:02}:{s:02}")
+    let (h, m, s, ms) = clock();
+    format!("{h:02}:{m:02}:{s:02}.{ms:03}")
 }
 
-/// Local hour, minute and second.
-fn clock() -> (u16, u16, u16) {
+/// Local hour, minute, second and millisecond.
+fn clock() -> (u16, u16, u16, u16) {
     #[cfg(unix)]
     {
-        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut ts) };
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        unsafe { libc::localtime_r(&now, &mut tm) };
-        (tm.tm_hour as u16, tm.tm_min as u16, tm.tm_sec as u16)
+        unsafe { libc::localtime_r(&ts.tv_sec, &mut tm) };
+        (
+            tm.tm_hour as u16,
+            tm.tm_min as u16,
+            tm.tm_sec as u16,
+            (ts.tv_nsec / 1_000_000) as u16,
+        )
     }
     #[cfg(windows)]
     {
         let mut t = unsafe { std::mem::zeroed() };
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-        (t.wHour, t.wMinute, t.wSecond)
+        (t.wHour, t.wMinute, t.wSecond, t.wMilliseconds)
     }
 }
 
@@ -258,5 +264,67 @@ mod tests {
     #[test]
     fn config_dir_is_ours() {
         assert!(config_dir().ends_with("opal-rs"));
+    }
+}
+
+/// The system, for the first line of the log.
+pub fn system_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut u: libc::utsname = unsafe { std::mem::zeroed() };
+        if unsafe { libc::uname(&mut u) } != 0 {
+            return "unix".into();
+        }
+        let s = |f: &[libc::c_char]| {
+            unsafe { std::ffi::CStr::from_ptr(f.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        format!("{} {}", s(&u.sysname), s(&u.release))
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
+        let key: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let text = |name: &str| {
+            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let mut buf = [0u16; 64];
+            let mut len = (buf.len() * 2) as u32;
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                )
+            };
+            (r == 0).then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+        };
+        let name: Vec<u16> = "UBR".encode_utf16().chain([0]).collect();
+        let mut ubr = 0u32;
+        let mut len = 4u32;
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut ubr as *mut u32).cast(),
+                &mut len,
+            )
+        };
+        format!(
+            "Windows build {}.{} {}",
+            text("CurrentBuild").unwrap_or_default(),
+            if r == 0 { ubr } else { 0 },
+            text("DisplayVersion").unwrap_or_default()
+        )
     }
 }

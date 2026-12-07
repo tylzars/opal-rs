@@ -22,11 +22,11 @@ const READ_DEPTH: usize = 1;
 /// Opening is retried for this long: Windows starts the interface's driver a moment after the device appears, and on
 /// Linux udev gives the user access a moment after. Well under the camera's 10 s watchdog, which resets it if nobody
 /// connects.
-#[cfg(not(windows))]
 const OPEN_WAIT: Duration = Duration::from_secs(5);
-/// Longer on Windows, to see whether the driver comes up at all; the camera gives up first if it does not.
+/// Windows: retried for up to this long while the device is still plugged in. Starting WinUSB on the camera's
+/// bootloader has taken Windows longer than [`OPEN_WAIT`] on some PCs; trying to open it does not disturb it.
 #[cfg(windows)]
-const OPEN_WAIT: Duration = Duration::from_secs(8);
+const OPEN_WAIT_LISTED: Duration = Duration::from_secs(20);
 const CONTROL_WAIT: Duration = Duration::from_secs(1);
 const GET_STATUS: u8 = 0;
 const CLEAR_FEATURE: u8 = 1;
@@ -83,41 +83,61 @@ fn claim(info: &nusb::DeviceInfo) -> io::Result<(nusb::Device, nusb::Interface)>
     // Windows: each new answer is logged, with the device as Windows lists it at that moment.
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut said = String::new();
+    #[cfg(windows)]
+    let mut vmware = false;
     loop {
         let result = info
             .open()
             .wait()
             .and_then(|d| Ok((d.detach_and_claim_interface(0).wait()?, d)));
-        match result {
+        let e = match result {
             Ok((iface, device)) => {
                 if !said.is_empty() {
                     eprintln!("usb: opened at {} ms", start.elapsed().as_millis());
                 }
                 return Ok((device, iface));
             }
-            Err(e) if start.elapsed() < OPEN_WAIT && (cfg!(windows) || not_ready_yet(&e)) => {
-                #[cfg(windows)]
-                {
-                    let fresh = relist(&info);
-                    let now = format!("{e}; {}", describe(fresh.as_ref()));
-                    if now != said {
-                        eprintln!("usb: open at {} ms: {now}", start.elapsed().as_millis());
-                        said = now;
-                    }
-                    // Windows may have set the device up again since it was listed.
-                    if let Some(fresh) = fresh {
-                        info = fresh;
-                    }
-                }
-                std::thread::sleep(RETRY)
+            Err(e) => e,
+        };
+        #[cfg(windows)]
+        let retry = {
+            let fresh = relist(&info);
+            let now = format!("{e}; {}", describe(fresh.as_ref()));
+            if now != said {
+                eprintln!("usb: open at {} ms: {now}", start.elapsed().as_millis());
+                said = now;
             }
-            Err(e) => {
-                if !said.is_empty() {
-                    eprintln!("usb: gave up at {} ms", start.elapsed().as_millis());
-                }
-                return Err(e.into());
+            let listed = fresh.is_some();
+            if fresh
+                .as_ref()
+                .is_some_and(|d| d.driver().is_some_and(|v| v.eq_ignore_ascii_case("vmusb")))
+            {
+                vmware = true;
             }
+            // Windows may have set the device up again since it was listed.
+            if let Some(fresh) = fresh {
+                info = fresh;
+            }
+            start.elapsed() < OPEN_WAIT || (listed && start.elapsed() < OPEN_WAIT_LISTED)
+        };
+        #[cfg(not(windows))]
+        let retry = start.elapsed() < OPEN_WAIT && not_ready_yet(&e);
+        if !retry {
+            if !said.is_empty() {
+                eprintln!("usb: gave up at {} ms", start.elapsed().as_millis());
+            }
+            // VMware's USB service takes each new USB device for a moment to offer it to its virtual machines. Held
+            // for too long, the camera gives up waiting and restarts.
+            #[cfg(windows)]
+            if vmware {
+                return Err(io::Error::other(
+                    "VMware held the camera (driver vmusb) until it restarted; in VMware set the Opal camera devices \
+                     to connect to the host",
+                ));
+            }
+            return Err(e.into());
         }
+        std::thread::sleep(RETRY)
     }
 }
 
@@ -150,6 +170,7 @@ fn describe(info: Option<&nusb::DeviceInfo>) -> String {
 }
 
 /// Linux: the device node is not there yet, or udev has not given the user access to it yet.
+#[cfg(not(windows))]
 fn not_ready_yet(e: &nusb::Error) -> bool {
     matches!(
         e.kind(),

@@ -7,6 +7,7 @@ mod platform;
 mod settings;
 mod stickers;
 mod uninstall;
+mod usbwatch;
 mod webcam;
 
 use std::path::{Path, PathBuf};
@@ -628,6 +629,13 @@ fn main() -> Result<ExitCode> {
         } => {
             let _lock = lock_camera()?;
             on_stop()?;
+            println!(
+                "{} opal-rs {} on {}",
+                platform::log_time(),
+                env!("CARGO_PKG_VERSION"),
+                platform::system_name()
+            );
+            usbwatch::start();
             let settings_path = settings.unwrap_or_else(settings::default_path);
             let _ = SETTINGS_PATH.set(settings_path.clone());
             let settings = settings::Settings::load(&settings_path);

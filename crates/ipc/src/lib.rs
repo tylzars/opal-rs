@@ -54,6 +54,42 @@ pub fn location() -> PathBuf {
     dir.unwrap_or_else(std::env::temp_dir).join("opal-rs.sock")
 }
 
+/// The service log on Windows: `%LOCALAPPDATA%\opal-rs\service.log` (see [`start_service`]).
+#[cfg(not(unix))]
+pub fn log_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("opal-rs")
+        .join("service.log")
+}
+
+/// The last `lines` lines the service logged: its log file on Windows, its journal on Linux.
+pub fn service_log(lines: usize) -> io::Result<String> {
+    #[cfg(unix)]
+    let text = {
+        let out = std::process::Command::new("journalctl")
+            .args([
+                "--user",
+                "-u",
+                "opal-rs.service",
+                "-o",
+                "short-precise",
+                "--no-pager",
+                "-n",
+            ])
+            .arg(lines.to_string())
+            .output()?;
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    #[cfg(not(unix))]
+    let text = {
+        let bytes = std::fs::read(log_path())?;
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let all: Vec<&str> = text.lines().collect();
+    Ok(all[all.len().saturating_sub(lines)..].join("\n"))
+}
+
 /// What the service is waiting for between camera sessions, as `status` reports it (`waiting <code>`): a title and
 /// a line of help, for the control panel and the tray.
 pub fn waiting_text(code: &str) -> (&'static str, &'static str) {
@@ -271,8 +307,8 @@ pub fn start_service_with(exe: &std::path::Path) -> io::Result<()> {
             .join("opal-rs");
         std::fs::create_dir_all(&dir)?;
         // The last run's log is kept, for when something went wrong in it.
-        let _ = std::fs::rename(dir.join("service.log"), dir.join("service.old.log"));
-        let log = std::fs::File::create(dir.join("service.log"))?;
+        let _ = std::fs::rename(log_path(), dir.join("service.old.log"));
+        let log = std::fs::File::create(log_path())?;
         let mut c = std::process::Command::new(exe);
         c.arg("run")
             .creation_flags(NO_WINDOW)

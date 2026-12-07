@@ -3003,6 +3003,7 @@ dependencies = [
  "ctrlc",
  "image",
  "libc",
+ "nusb",
  "opal-assets",
  "opal-c1",
  "opal-dai",

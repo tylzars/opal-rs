@@ -1,5 +1,9 @@
 //! Plain debug panel: every control in one list, with the raw status line.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use eframe::egui;
 
 use crate::{App, Mode, RESOLUTIONS};
@@ -16,6 +20,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
     });
+    log_panel(ui);
     egui::Panel::left("controls")
         .default_size(380.0)
         .min_size(320.0)
@@ -371,4 +376,62 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
         let w = ui.available_width();
         ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(w, w * 9.0 / 16.0)));
     }
+}
+
+/// Lines of the service log shown.
+const LOG_LINES: usize = 400;
+const LOG_REFRESH: Duration = Duration::from_secs(1);
+
+/// The service log as last read, and when; read on another thread, so a slow read never holds up the window.
+static LOG: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+static READING: AtomicBool = AtomicBool::new(false);
+
+fn log_text() -> String {
+    let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = log.as_ref().is_none_or(|(t, _)| t.elapsed() >= LOG_REFRESH);
+    if stale && !READING.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(|| {
+            let text = opal_ipc::service_log(LOG_LINES).unwrap_or_else(|e| format!("service log: {e}"));
+            *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), text));
+            READING.store(false, Ordering::Relaxed);
+        });
+    }
+    log.get_or_insert_with(|| (Instant::now() - LOG_REFRESH, String::new()))
+        .1
+        .clone()
+}
+
+/// The service's own log, newest at the bottom, to copy into a report.
+fn log_panel(ui: &mut egui::Ui) {
+    let text = log_text();
+    egui::Panel::bottom("service_log")
+        .resizable(true)
+        .default_size(260.0)
+        .min_size(120.0)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.strong("Service log");
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(text.clone());
+                }
+                #[cfg(windows)]
+                if ui.button("Open folder").clicked()
+                    && let Some(dir) = opal_ipc::log_path().parent()
+                {
+                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                }
+                ui.weak(if cfg!(windows) {
+                    "The previous run is in service.old.log next to it."
+                } else {
+                    "From the journal: journalctl --user -u opal-rs"
+                });
+            });
+            egui::ScrollArea::both()
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(&text).monospace().small()).extend());
+                });
+        });
 }
