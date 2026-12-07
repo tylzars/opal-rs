@@ -5,7 +5,7 @@
 ### Ubuntu and Debian
 Ubuntu 24.04, Debian 13 or newer. Other Linux systems: see [DEVELOPING.md](DEVELOPING.md).
 ```shell
-sudo apt install ./opal-rs_1.0.0-1_amd64.deb
+sudo apt install ./opal-rs_1.0.1-1_amd64.deb
 ```
 Then log out and back in (or restart, after installing `v4l2loopback-dkms`). The tray icon starts at sign-in and
 starts the camera service. On Debian with GNOME the icon needs the AppIndicator extension
