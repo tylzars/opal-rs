@@ -22,7 +22,11 @@ const READ_DEPTH: usize = 1;
 /// Opening is retried for this long: Windows starts the interface's driver a moment after the device appears, and on
 /// Linux udev gives the user access a moment after. Well under the camera's 10 s watchdog, which resets it if nobody
 /// connects.
+#[cfg(not(windows))]
 const OPEN_WAIT: Duration = Duration::from_secs(5);
+/// Longer on Windows, to see whether the driver comes up at all; the camera gives up first if it does not.
+#[cfg(windows)]
+const OPEN_WAIT: Duration = Duration::from_secs(8);
 const CONTROL_WAIT: Duration = Duration::from_secs(1);
 const GET_STATUS: u8 = 0;
 const CLEAR_FEATURE: u8 = 1;
@@ -74,18 +78,74 @@ where
 
 fn claim(info: &nusb::DeviceInfo) -> io::Result<(nusb::Device, nusb::Interface)> {
     let start = std::time::Instant::now();
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut info = info.clone();
+    // Windows: each new answer is logged, with the device as Windows lists it at that moment.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut said = String::new();
     loop {
         let result = info
             .open()
             .wait()
             .and_then(|d| Ok((d.detach_and_claim_interface(0).wait()?, d)));
         match result {
-            Ok((iface, device)) => return Ok((device, iface)),
-            Err(e) if start.elapsed() < OPEN_WAIT && (cfg!(windows) || not_ready_yet(&e)) => {
-                std::thread::sleep(Duration::from_millis(200))
+            Ok((iface, device)) => {
+                if !said.is_empty() {
+                    eprintln!("usb: opened at {} ms", start.elapsed().as_millis());
+                }
+                return Ok((device, iface));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) if start.elapsed() < OPEN_WAIT && (cfg!(windows) || not_ready_yet(&e)) => {
+                #[cfg(windows)]
+                {
+                    let fresh = relist(&info);
+                    let now = format!("{e}; {}", describe(fresh.as_ref()));
+                    if now != said {
+                        eprintln!("usb: open at {} ms: {now}", start.elapsed().as_millis());
+                        said = now;
+                    }
+                    // Windows may have set the device up again since it was listed.
+                    if let Some(fresh) = fresh {
+                        info = fresh;
+                    }
+                }
+                std::thread::sleep(RETRY)
+            }
+            Err(e) => {
+                if !said.is_empty() {
+                    eprintln!("usb: gave up at {} ms", start.elapsed().as_millis());
+                }
+                return Err(e.into());
+            }
         }
+    }
+}
+
+#[cfg(windows)]
+const RETRY: Duration = Duration::from_millis(50);
+#[cfg(not(windows))]
+const RETRY: Duration = Duration::from_millis(200);
+
+/// The same device (vendor, product, serial) as listed now.
+#[cfg(windows)]
+fn relist(info: &nusb::DeviceInfo) -> Option<nusb::DeviceInfo> {
+    nusb::list_devices().wait().ok()?.find(|d| {
+        d.vendor_id() == info.vendor_id()
+            && d.product_id() == info.product_id()
+            && d.serial_number() == info.serial_number()
+    })
+}
+
+#[cfg(windows)]
+fn describe(info: Option<&nusb::DeviceInfo>) -> String {
+    match info {
+        Some(d) => format!(
+            "{} driver {} speed {:?}",
+            d.instance_id().to_string_lossy(),
+            d.driver().unwrap_or("none"),
+            d.speed()
+        ),
+        None => "not listed".into(),
     }
 }
 

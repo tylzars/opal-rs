@@ -48,9 +48,16 @@ pub fn boot(
         // app does.
         State::FlashBooted | State::Booted => {
             on_step(Step::Rebooting(device.usb_speed()));
+            let asked = std::time::Instant::now();
             bootloader::reboot_to_bootloader(&device.info)?;
-            bootloader::wait_for(&serial, State::Bootloader, Duration::from_secs(5))
-                .ok_or(Error::Missing(State::Bootloader))?
+            let found = bootloader::wait_for(&serial, State::Bootloader, Duration::from_secs(5))
+                .ok_or(Error::Missing(State::Bootloader))?;
+            eprintln!(
+                "boot: bootloader listed {} ms after the reboot, usb {}",
+                asked.elapsed().as_millis(),
+                found.usb_speed()
+            );
+            found
         }
         State::Bootloader => device.clone(),
         State::Unbooted => return Err(Error::Missing(State::Bootloader)),
@@ -61,8 +68,17 @@ pub fn boot(
     let bl = loop {
         match Bootloader::connect(&device.info) {
             Ok(bl) => break bl,
-            Err(_) if started.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(e.into()),
+            Err(e) if started.elapsed() < Duration::from_secs(3) => {
+                eprintln!("boot: bootloader connect at {} ms: {e}", started.elapsed().as_millis());
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(e) => {
+                eprintln!(
+                    "boot: bootloader connect gave up at {} ms",
+                    started.elapsed().as_millis()
+                );
+                return Err(e.into());
+            }
         }
     };
     let version = bl.version()?;
